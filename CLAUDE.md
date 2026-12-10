@@ -1,3 +1,5 @@
+> **Read `STANDARD.md` first** (the owner's standing rules for every project).
+
 # CLAUDE.md — Offline Real-Time Meeting Transcriber with Rolling Notes
 
 You are building a **fully offline Windows desktop application** that listens to a
