@@ -6,10 +6,10 @@ and the GitHub CLI signed in (`gh auth status`).
 
 ## 1. Prepare
 
-1. **`config.json` must be the shipped defaults.** The app writes to it while you use it
-   (Microphone, Model dropdowns), and testing changes it (`capture.replay_file`,
-   `notes.block_s`, summary chunking). `tools/make_release.py` refuses to build with any of
-   those left changed, and clears the remembered microphone.
+1. **`config.json` needs nothing.** It is not tracked: the defaults live in
+   `server/config.py` (`_DEFAULTS`), and `tools/make_release.py` writes them into both zips
+   in full. Whatever your own copy holds -- a replay file, a microphone -- is never shipped.
+   To change a shipped default, change `_DEFAULTS`.
 2. **Set the version** in `server/version.py` (`APP_VERSION`). The in-app updater compares
    it with the release tag, so they must match: version `1.2.3` is tag `v1.2.3`.
 3. **Add a `CHANGELOG.md` entry.**

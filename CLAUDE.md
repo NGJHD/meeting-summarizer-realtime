@@ -948,7 +948,10 @@ Everything marked `"auto"` is detected per machine. An explicit value always win
 `notes.min_words` does three jobs: the quietest block that still gets a note (§7), the
 shortest session kept in the history (§11.1), and the least transcript Generate Full
 Summary will accept (§7.1). `capture.replay_file` is for development only (§4).
-`tools/make_release.py` refuses to build with test values left in this file.
+**The defaults live in code:** `config._DEFAULTS` is the single source, `config.json` is
+gitignored (the dropdowns and testing both write to it), and `tools/make_release.py`
+writes `_DEFAULTS` in full as the zips' `config.json`. A missing file means every
+default; anything absent is merged in at load.
 
 ---
 

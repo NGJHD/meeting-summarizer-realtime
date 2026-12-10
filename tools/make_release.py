@@ -92,6 +92,9 @@ def write(target: Path, extras: bool) -> None:
             src = ROOT / rel
             if src.is_file():
                 z.write(src, "%s/%s" % (PREFIX, rel))
+        # Never the working tree's copy: see shipped_config. In the update
+        # payload too, harmlessly -- version.PRESERVE keeps an install's own.
+        z.writestr("%s/config.json" % PREFIX, shipped_config())
         if not extras:
             return
         for folder in BUNDLED_DIRS:
@@ -112,45 +115,26 @@ def write(target: Path, extras: bool) -> None:
             z.write(src, "%s/%s" % (PREFIX, rel))
 
 
-def check_shippable_config() -> None:
-    r"""Refuse to build if config.json carries this machine's local state.
+def shipped_config() -> str:
+    r"""config.json as a fresh install gets it: every setting at its default.
 
-    config.json is tracked -- it is the default a new install gets -- and the
-    app also writes to it: the Model dropdown sets `llm.external`, the
-    Microphone dropdown sets `capture.device`. Anyone who runs the app while
-    developing dirties the file, and `git add -A` ships it.
+    config.json is not tracked. It used to be, as the template a new install
+    got, but the app writes to it (the Microphone and Model dropdowns) and
+    testing changes it (a replay file, short blocks, tiny chunks), so every
+    developer's copy carried that machine's state and every default lived twice,
+    here and in config._DEFAULTS. The batch app shipped a developer's Port
+    selection in three releases that way.
 
-    The batch app shipped `external.enabled: true` in three releases that way,
-    so every fresh install looked for a server on a port nobody was running.
-
-    Test settings are refused outright -- a replay file, short blocks, tiny
-    chunks -- because each would ship a working-but-wrong app. The microphone
-    name is reset instead: shipped, it is harmless (the app falls back to the
-    Windows default), but it is somebody's hardware, not a default.
+    Now _DEFAULTS is the only copy, and the zips carry it written out in full;
+    the working tree's own config.json -- test values and all -- is never
+    shipped, so there is nothing left to refuse or reset.
     """
-    cfg = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
-    problems = []
-    if ((cfg.get("llm") or {}).get("external") or {}).get("enabled"):
-        problems.append("llm.external.enabled is true (this machine's Port choice)")
-    if (cfg.get("capture") or {}).get("replay_file"):
-        problems.append("capture.replay_file is set (a development replay)")
-    if int((cfg.get("notes") or {}).get("block_s", 300)) != 300:
-        problems.append("notes.block_s is not 300 (a test value)")
-    s = cfg.get("summary") or {}
-    if int(s.get("target_tokens", 10000)) != 10000 or int(s.get("group_reduce_threshold", 8)) != 8:
-        problems.append("summary chunking is not the default (a test value)")
-    if problems:
-        raise SystemExit("config.json is not shippable:\n  - " + "\n  - ".join(problems))
+    from server import config
 
-    device = (cfg.get("capture") or {}).get("device", "")
-    if device:
-        cfg["capture"]["device"] = ""
-        (ROOT / "config.json").write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
-        print("config.json: capture.device was %r, reset to \"\" for the release" % device)
+    return json.dumps(config._DEFAULTS, indent=2) + "\n"
 
 
 def main() -> None:
-    check_shippable_config()
     v = version.APP_VERSION
     out = ROOT.parent
     plain = out / ("%s-v%s.zip" % (PREFIX, v))

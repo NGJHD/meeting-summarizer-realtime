@@ -68,8 +68,8 @@ The tests a replay cannot do. Each takes a few minutes unless noted.
 Set `capture.replay_file` in `config.json` to an audio file; Start then plays it through
 the whole app at real time. `notes.block_s: 120` gives more blocks in a short replay.
 `summary.target_tokens: 800` with `summary.group_reduce_threshold: 2` forces the
-multi-tier summary path on a short meeting. **Put all three back before committing** —
-`tools/make_release.py` refuses to build with any of them changed.
+multi-tier summary path on a short meeting. `config.json` is not tracked, so these never
+reach a commit or a release -- but put them back before using the app for a real meeting.
 
 `tools/spike.py` runs the pipeline without the app (whisper + LLM, no UI); see its
 docstring.

@@ -18,6 +18,11 @@ temp/
 # (CLAUDE.md §10) -- this is the line that keeps meeting content out of git.
 output/
 
+# This machine's settings: the dropdowns write here, and so does testing
+# (capture.replay_file and the rest). The defaults live in server/config.py
+# (_DEFAULTS) alone; tools/make_release.py writes them in full into the zips.
+config.json
+
 # Written by run.bat, pointing at whichever port it settled on.
 *.url
 
