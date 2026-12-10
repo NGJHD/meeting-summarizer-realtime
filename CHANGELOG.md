@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.1 — 2026-12-10
+
+Documentation only; the app itself is unchanged from 1.1.0.
+
+- `THIRD_PARTY_NOTICES.md` now lists the model this version runs, Qwen4-35B-A3B
+  (Apache-2.0), in place of Qwen3.8.
+- `README.md`: disk space and download size updated for the new model (about 40 GB and
+  38 GB).
+- `CLAUDE.md` and `BUILD_NOTES.md` corrected where they still described 1.0.0: llama.cpp's
+  one-off first-use compile on RTX 50-series cards, how an install updated from 1.0.0
+  behaves, and that an 8 GB card has not yet been measured live.
+
 ## 1.1.0 — 2026-12-10
 
 **A new language model: Qwen4-35B-A3B.** It replaces Qwen3.8 for both the rolling notes and

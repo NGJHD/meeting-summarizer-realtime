@@ -62,7 +62,7 @@ Marked **(shipped)** where the file is inside the `-full` zip rather than downlo
 | [Whisper large-v3-turbo](https://huggingface.co/ggerganov/whisper.cpp) (ggml) | Speech recognition | MIT |
 | [Silero VAD v5.1.2](https://github.com/snakers4/silero-vad) (ONNX) **(shipped)** | Detecting speech, live | MIT |
 | [Silero VAD v5.1.2](https://huggingface.co/ggml-org/whisper-vad) (ggml) **(shipped)** | Detecting speech, second pass | MIT |
-| [Qwen3.8-27B](https://huggingface.co/unsloth/Qwen3.8-27B-GGUF) — UD-IQ3_XXS and UD-IQ4_XS | Notes and the full summary | Apache-2.0 |
+| [Qwen4-35B-A3B](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) — UD-Q4_K_XL | Notes and the full summary | Apache-2.0 |
 
 ---
 

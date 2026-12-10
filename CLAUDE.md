@@ -11,8 +11,9 @@ This repository began as a copy of the batch app at
 two thirds of that code was removed; hardware detection, the llama-server lifecycle,
 config, cleanup, the updater and the packaging carried over and were cut down to fit.
 
-**Status: v1.0.0 (2026-11-11).** Built and verified on replayed recordings, including a
-3h43m session, and on the operator's USB microphone.
+**Status: v1.1.0 (2026-12-10).** Built and verified on replayed recordings, including a
+3h43m session, and on the operator's USB microphone. 1.1.0 moved both the live notes and
+the full summary to Qwen4-35B-A3B (§8), verified by replay and by microphone.
 
 Read this entire file before writing any code. Every design decision here was made
 deliberately. If you think one is wrong, say so explicitly in your response — do not
@@ -45,7 +46,8 @@ Where this file says *measured in the batch app*, the evidence is in that repo's
    client, no WhisperX, no faster-whisper. All heavy inference happens in pre-built native
    binaries, called by subprocess or HTTP. onnxruntime is acceptable — it is a plain wheel
    with no torch in its tree.
-4. **NVIDIA only.** Windows 11, an NVIDIA GPU with 16 GB of VRAM, 32 GB of system RAM. The
+4. **NVIDIA only.** Windows 11, an NVIDIA GPU with 16 GB of VRAM, 32 GB of system RAM
+   (an 8 GB card fits by the arithmetic in §8 but has not been measured live). The
    batch app's Vulkan, CPU and unified-memory paths are **out of scope** and are removed as
    the code is touched (§13). Doing both models in real time on anything weaker is not a
    goal.
@@ -517,7 +519,7 @@ terse and lossy.
   app's original 1,500 every map call hit the cap and stopped mid-notes, losing its last
   headings — Outcomes and Loose Ends, the decisions first. At 2,500 the longest notes still
   stopped early. At 4,500 every note tested finished on its own (585–3,937 tokens), with no
-  added repetition or hedging (`BUILD_NOTES.md` §6). The batch app uses 4,500 too.
+  added repetition or hedging (`BUILD_NOTES.md` §6). The batch app now uses 8,000 too.
 - **Sampling as in the batch app:** map and group-reduce run with thinking off. The final
   reduce runs with thinking on, `reasoning_effort` high (medium is an HTTP 500 on Qwen4;
   `hardware.effort_for` translates per model), `--reasoning-budget 4000`, and the
@@ -602,7 +604,8 @@ card less:
 | the fixed part at 8k | ~3.6 |
 | one extra layer, as margin | 0.55 |
 
-which on a 16 GB card is 25 layers' experts in RAM. The summary (`summary_plan`, whisper
+which on a 16 GB card is 25 layers' experts in RAM, and on an 8 GB card 40 -- about 6.6 GB
+with whisper, by arithmetic only: not yet measured live. The summary (`summary_plan`, whisper
 gone) uses the batch app's whole-card arithmetic at 64k: 24 in RAM. **Over-placing does not
 fail on Windows** -- the driver pages device memory into system RAM and the model runs ten
 times slower with no error -- which is why the margin errs low. `llm.n_cpu_moe` set to a
@@ -620,7 +623,7 @@ meeting it grew the process from 11.6 to 19 GB for nothing (`BUILD_NOTES.md` §6
 server. Leave the code path in place: the Port option below may face a server whose
 template ignores `enable_thinking`.
 
-**Port (external server).** The Model dropdown's third entry, kept from the batch app. It
+**Port (external server).** The Model dropdown's second entry, kept from the batch app. It
 sends the LLM calls to a llama-server the user already runs, at `127.0.0.1:<port>`. That
 server is not ours: never started or killed by us, and its VRAM is not ours to budget.
 **If it lives on the same GPU, whisper may not fit.** Detect it: if `whisper-server` fails
@@ -649,7 +652,11 @@ message *"Loading models (up to a minute)…"*. **Then warm whisper up** with on
 short noise clip before going live. On a GPU the CUDA build has no native kernels for
 (compute 12.0 against the CUDA 12.4 build), the first inference JIT-compiles for about a
 minute. Without a warm-up, the first utterance of the first meeting arrives a minute late
-and everything queues behind it. Stop keeps all three loaded for `llm.idle_timeout_s`
+and everything queues behind it. llama.cpp's CUDA 12.4 build has the same gap on such a
+card: its first use compiles for about three minutes, once per machine (the driver caches
+the result; batch app's `BUILD_NOTES.md` §9az). It is not warmed up, because nothing waits
+on it -- the first block note of a machine's first meeting simply arrives late. Stop
+keeps all three loaded for `llm.idle_timeout_s`
 (300), so pressing Start again is instant. After that, they exit and the VRAM is released.
 Closing the app kills them, always (§12).
 
@@ -849,13 +856,20 @@ running.
 
 Kept, cut down: `main.py` (routes, SSE, About, updates), `jobs.py` (process tracking, job
 log, cleanup, the kill-on-close Job Object), `hardware.py` (NVIDIA detection, model table,
-`model_gib`, FFN offload), `config.py` (load/merge/write, `write_atomic`, `meeting_dir`),
+`model_gib`, FFN offload; since 1.1.0 also the mixture-of-experts placement), `config.py` (load/merge/write, `write_atomic`, `meeting_dir`),
 `llm.py` (server lifecycle, Port, streaming chat, retries), `updater.py`, `version.py`,
 `open_browser.py`, the packaging scripts and the About overlay.
 
 Removed, and not to be ported back: upload, diarization, alignment, merge, speakers and
 renaming, minutes mode, calibration and ETAs, the Vulkan / CPU / unified-memory paths,
-`LEGACY_MODELS`, the 1.0.x model-migration offer, `server/audio.py`.
+the batch app's `LEGACY_MODELS` (its Q4_K_M), the 1.0.x model-migration offer,
+`server/audio.py`.
+
+**One deliberate exception, 1.1.0:** this app has a `LEGACY_MODELS` of its own, for the
+Qwen3.8 files that 1.0 installed. The in-app update brings code, not the 36 GB model or
+the newer llama.cpp, so without it an install updated from 1.0 would have no model it can
+run until `DOWNLOAD_MODELS.bat` is run again. It keeps the old dense placement for those
+files and nothing more; remove it once no 1.0 install remains.
 
 ---
 
@@ -914,6 +928,7 @@ All tunables live in `config.json`. **There is no settings screen.** The UI writ
     "ctx_size": 8192,
     "gpu_layers": "auto",
     "cpu_ffn_regex": "auto",
+    "n_cpu_moe": "auto",
     "cache_type_k": "q8_0",
     "cache_type_v": "q8_0",
     "threads": "auto",

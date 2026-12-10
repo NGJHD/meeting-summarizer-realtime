@@ -28,7 +28,9 @@ investigated which step dropped it). `DOWNLOAD_MODELS.bat` now looks for
 | — | `--vad` family | server-side VAD exists; we segment ourselves (§5) and do not use it |
 
 **`llama-server.exe`** (`b10852`): `--device`, `--spec-type draft-mtp`, `--reasoning-budget`,
-`-ub`, `--flash-attn on`, `--no-webui`, `--override-tensor` all present.
+`-ub`, `--flash-attn on`, `--no-webui`, `--override-tensor` all present. (b13083 since 1.1.0,
+which adds what Qwen4 needs: `--n-cpu-moe`, `--fit`, `--spec-draft-n-max`, draft cache
+types; §9.)
 
 **`ffmpeg.exe`**: dshow demuxer has `-audio_buffer_size` (ms). Capture from a real USB mic
 verified in §3.
@@ -125,7 +127,9 @@ Consequences for the app:
   meeting is a minute late and everything behind it queues (queue depth reached 7).
 - **The first run on a new machine or after a driver update may take a minute longer to
   load.** Say so in the loading message rather than letting it look hung.
-- llama-server did not show the same delay. It loaded in 5–8 s from a warm disk cache.
+- llama-server (b10852) did not show the same delay. It loaded in 5–8 s from a warm disk
+  cache. **b13083 does** (1.1.0, §9): its first use on this card compiled for about three
+  minutes in the batch app, once, before the driver cached it.
 
 ### Measured later
 
@@ -367,10 +371,11 @@ length. No repeated sentences and no rise in hedging; the 2h12m summary recorded
 decisions of the three settings (32, against 26 at 2,500 and 18 at 1,500) and dropped a
 bulleted "open items" list that 2,500 had added. About 25 s more per meeting. One run each,
 so the counts carry sampling noise; completeness does not. Full table in the batch app's
-BUILD_NOTES 9ay. **Default is now 4,500** in both apps.
+BUILD_NOTES 9ay. **Default is now 4,500** in both apps (8,000 since 1.1.0 and Qwen4, §9).
 
 Fuller notes mean the final prompt outgrows the 32k context from about six chunks
 (~4 hours), where `_fit_final` adds a consolidation tier -- a few minutes, by design.
+(The summary's context is 64k since 1.1.0, §9.)
 
 ### Incidental passes
 
@@ -461,9 +466,10 @@ microphone (10 min of the same audio played through a speaker):**
 | block note | 118-139 words, 10-12 s | 105-131 words, 10-13 s | 5-10 s |
 
 No block note came near `notes.max_tokens` (600): they ran 127-175 tokens. A block takes
-about twice as long as it did, still well inside the block interval; utterance latency
-during a note is lower than before, because the live micro-batch is 512 (`live_plan`) and
-more of the model's work is on the processor.
+about twice as long as it did, still well inside the block interval. Utterance latency
+during a note is lower than before. The cause was not isolated: the live micro-batch is
+512, as it was for Qwen3.8, so the likelier difference is that more of Qwen4's work runs
+on the processor and less of it competes with whisper for the card.
 
 **The summary**, on the same two sessions: one map call (1,702-2,048 tokens), then the
 final call at 64k with 60-61k tokens of room, writing 1,513-1,654 tokens after ~4,000 of
@@ -477,6 +483,15 @@ map note or group section that reaches its cap is logged.
 
 **Engine.** `bin\llama-cuda` is llama.cpp b13083, CUDA 12.4 build: the first to run Qwen4
 is b13077. `DOWNLOAD_MODELS.bat` replaces an older build instead of skipping the folder.
-This app's in-app updater has no download offer, so an install updated from 1.0 with the
-old engine is told at startup: the missing-files list names `llama-server.exe` with its
-build and the build needed.
+On a Blackwell card its first use compiles for about three minutes, once per machine
+(batch §9az); nothing waits on it, so the first block note of a machine's first meeting
+just arrives late.
+
+**Updating from 1.0.** The in-app update brings code only. An install that still has its
+Qwen3.8 files keeps running on them (`LEGACY_MODELS`, CLAUDE.md §13) until
+`DOWNLOAD_MODELS.bat` is run, which fetches Qwen4 and replaces llama.cpp. If the Qwen4
+files are present but the engine is still the old one, the startup missing-files list
+names `llama-server.exe` with its build and the build needed.
+
+**Not yet measured:** an 8 GB card live. The placement gives 40 layers' experts in RAM and
+about 6.6 GB of VRAM beside whisper, by arithmetic only.

@@ -20,15 +20,15 @@ of it, topic by topic.
   several)
 - 32 GB of system RAM
 - A microphone in the room
-- About 30 GB of disk space
+- About 40 GB of disk space
 
 ## Installing
 
 1. Download **`Meeting-Transcriber-Live-vX.Y.Z-full.zip`** from the latest release and
    unzip it.
 2. Double-click **`DOWNLOAD_MODELS.bat`** once, on a machine with internet access. It
-   fetches the speech model and the language models (about 27 GB). Re-running it skips
-   anything already downloaded.
+   fetches the speech model and the language model (about 38 GB). Re-running it skips
+   anything already downloaded, and replaces a llama.cpp too old for the model.
 
 After that the folder is self-contained: copy it anywhere, to any drive, and it works
 without a network connection.
