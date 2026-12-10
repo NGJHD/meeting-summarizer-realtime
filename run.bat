@@ -25,12 +25,14 @@ set "EXTERNAL_LLM="
 if exist "runtime\python.exe" (
   "%~dp0runtime\python.exe" -c "import json,sys;sys.exit(0 if json.load(open('config.json')).get('llm',{}).get('external',{}).get('enabled') else 1)" 2>nul && set "EXTERNAL_LLM=1"
 )
-rem At least one language model, not both: High Quality is optional.
+rem A language model: Qwen4 (two files, both needed), or a legacy Qwen3.8 file
+rem left from before the update, which still runs.
 if not defined EXTERNAL_LLM (
   set "HAVE_LLM="
+  if exist "models\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" if exist "models\Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf" set "HAVE_LLM=1"
   if exist "models\Qwen3.8-27B-UD-IQ3_XXS.gguf" set "HAVE_LLM=1"
   if exist "models\Qwen3.8-27B-UD-IQ4_XS.gguf"  set "HAVE_LLM=1"
-  if not defined HAVE_LLM set "MISSING=!MISSING! models\Qwen3.8-27B-UD-IQ3_XXS.gguf"
+  if not defined HAVE_LLM set "MISSING=!MISSING! models\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf models\Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf"
 )
 
 if not "!MISSING!"=="" (

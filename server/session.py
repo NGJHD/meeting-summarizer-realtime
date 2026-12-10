@@ -627,6 +627,8 @@ class Session:
                 try:
                     text = engines.llama.chat(prompt, int(self.cfg["notes"].get("max_tokens", 600)),
                                               thinking=False, attempts=2)
+                    if engines.llama.last_finish == "length":
+                        self.task.log("notes: block %d hit the notes.max_tokens cap" % k)
                     block.update(status="done", notes=text)
                     self.prev_notes = text
                     self.task.log("notes: block %d in %.1fs" % (k, time.time() - t0))

@@ -264,24 +264,24 @@ def offered_language_models() -> list:
     out = []
     try:
         for model in hardware.MODELS:
-            if not model.get("url"):
-                continue
-            path = hardware.model_path(model["key"])
-            try:
-                if path.exists() and path.stat().st_size >= model.get("min_size", 0):
-                    continue
-            except OSError:
-                pass
-            out.append({
-                "path": str(path.relative_to(config.ROOT)).replace("\\", "/"),
-                "component": model["label"].split(":")[0].strip() + " language model",
-                "label": model["label"],
-                "reason": "the app falls back to whatever model it already has, "
-                          "which may be slower or lower quality",
-                "url": model["url"],
-                "min_size": model.get("min_size", 0),
-                "size_hint": int(model.get("size_gb", 0) * 1_000_000_000),
-            })
+            # One entry per file: Qwen4 is two, grouped as one component.
+            for f in model.get("files", []):
+                path = config.MODELS / f["file"]
+                try:
+                    if path.exists() and path.stat().st_size >= f.get("min_size", 0):
+                        continue
+                except OSError:
+                    pass
+                out.append({
+                    "path": str(path.relative_to(config.ROOT)).replace("\\", "/"),
+                    "component": "Language model (%s)" % model["label"],
+                    "label": f["file"],
+                    "reason": "the app falls back to whatever model it already has, "
+                              "which writes weaker notes",
+                    "url": f["url"],
+                    "min_size": f.get("min_size", 0),
+                    "size_hint": int(f.get("size") or 0),
+                })
     except Exception:  # noqa: BLE001 - never break the page over this
         return []
     return out

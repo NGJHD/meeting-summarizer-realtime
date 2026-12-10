@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0 — 2026-12-10
+
+**A new language model: Qwen4-35B-A3B.** It replaces Qwen3.8 for both the rolling notes and
+the full summary.
+
+- **The rolling notes now use the full-quality model.** Before, they used a smaller 3-bit
+  model, because the better one did not fit beside live transcription on a 16 GB card.
+  Qwen4 is a mixture-of-experts model, so part of it can sit in system memory instead, and
+  one 4-bit model now does both jobs. Live transcription is no slower: about a second after
+  each pause, at most 1.3 s while a note is being written (1.8 s before). A note takes
+  10-13 s to write, against 5-8 s.
+- **Longer meetings summarise in full.** The summary has a 64k-token window and may use
+  whatever of it is left after the meeting's notes. A summary that still reaches the end
+  says so in its last line instead of stopping mid-sentence.
+- **Needs 32 GB of system memory**, alongside a 16 GB NVIDIA card.
+
+**Updating from 1.0.0:** the update button brings the new app, but not the new model (36 GB)
+or the newer llama.cpp it needs. Run `DOWNLOAD_MODELS.bat` once after updating; it fetches
+both and replaces the old llama.cpp. Until then the app keeps running on the Qwen3.8 model
+it already has.
+
 ## 1.0.0 — 2026-11-11
 
 First release. A fully offline Windows app for in-room meetings, started from the batch

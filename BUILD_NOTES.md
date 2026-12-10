@@ -435,3 +435,48 @@ ONNX Runtime itself stays: it runs the Silero VAD (CLAUDE.md §5).
 `tools/make_release.py` (`unused()`) leaves these out of the full zip, and
 `DOWNLOAD_MODELS.bat` (`:trim`) deletes them after a download.
 
+## 9. Qwen4-35B-A3B replaces Qwen3.8, live and for the summary (2026-12-10)
+
+The operator retired Qwen3.8 for Qwen4-35B-A3B at Unsloth's UD-Q4_K_XL. The batch app made
+the same move first and measured it; its `BUILD_NOTES.md` §9az has the placement sweeps,
+the RAM and VRAM figures, the near-full 64k context runs and the reasons for each number.
+This section records only what is particular to this app.
+
+**One model where there were two.** Qwen4 is a mixture-of-experts model, so it is placed by
+moving routed experts between the card and RAM (`--n-cpu-moe`), not by choosing a smaller
+quant. Live, beside whisper, it keeps 25 of 41 layers' experts in RAM on the 16 GB card;
+for the summary, with whisper unloaded, 24. The live notes therefore come from a 4-bit
+model for the first time. The Qwen3.8 files stay as legacy: they still run, with the old
+dense placement, while present.
+
+**Live, replayed (12 min of a recorded meeting, `notes.block_s` 120) and from a real
+microphone (10 min of the same audio played through a speaker):**
+
+| | replay | microphone | Qwen3.8 IQ3_XXS (§2) |
+|---|---|---|---|
+| VRAM peak, whisper + LLM | 14.9 GB | 14.9 GB | 13.9-14.4 GiB |
+| utterance latency, median | 0.99 s | 1.01 s | 1.03-1.1 s |
+| worst while a block note generates | 1.24 s | 1.23 s | 1.8 s |
+| worst at any time | 1.3 s | 1.92 s | -- |
+| block note | 118-139 words, 10-12 s | 105-131 words, 10-13 s | 5-10 s |
+
+No block note came near `notes.max_tokens` (600): they ran 127-175 tokens. A block takes
+about twice as long as it did, still well inside the block interval; utterance latency
+during a note is lower than before, because the live micro-batch is 512 (`live_plan`) and
+more of the model's work is on the processor.
+
+**The summary**, on the same two sessions: one map call (1,702-2,048 tokens), then the
+final call at 64k with 60-61k tokens of room, writing 1,513-1,654 tokens after ~4,000 of
+thinking, finished on its own in 4-4.5 minutes. VRAM peak 15.0 GB.
+
+**Caps, as in the batch app:** `summary.ctx_size` 65536; final `max_tokens` is everything
+left in the window, 24,000 being the reservation the notes are fitted against;
+`max_map_output_tokens` 8000; `max_group_output_tokens` 5000; `final_effort` high (medium
+is an HTTP 500 on Qwen4's template). A cut-off summary is marked and logged; a block note,
+map note or group section that reaches its cap is logged.
+
+**Engine.** `bin\llama-cuda` is llama.cpp b13083, CUDA 12.4 build: the first to run Qwen4
+is b13077. `DOWNLOAD_MODELS.bat` replaces an older build instead of skipping the folder.
+This app's in-app updater has no download offer, so an install updated from 1.0 with the
+old engine is told at startup: the missing-files list names `llama-server.exe` with its
+build and the build needed.

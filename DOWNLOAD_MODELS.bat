@@ -57,16 +57,17 @@ call :get "models\ggml-silero-v5.1.2.bin" 800000 ^
   "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin?download=true" ^
   "Voice detection model for the second pass - 1 MB"
 
-rem  Low Quality runs live, beside whisper. High Quality writes the full
-rem  summary once whisper has been unloaded; without it the summary falls back
-rem  to Low Quality, so it is optional.
-call :get "models\Qwen3.8-27B-UD-IQ3_XXS.gguf" 10000000000 ^
-  "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502/Qwen3.8-27B-UD-IQ3_XXS.gguf?download=true" ^
-  "Language model, Low Quality - 10.9 GB"
+rem  One language model for both the live notes and the full summary, in two
+rem  files: llama.cpp is given the first and opens the second - the per-layer
+rem  n-gram table - from the same folder itself. It is placed to fit beside
+rem  whisper live, and given the whole card for the summary.
+call :get "models\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" 24700000000 ^
+  "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf?download=true" ^
+  "Language model, part 1 of 2 - 24.7 GB, this is the long one"
 
-call :get_optional "models\Qwen3.8-27B-UD-IQ4_XS.gguf" 14000000000 ^
-  "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/4ca720788d1e01f1bff70c033e0d0028fd02e502/Qwen3.8-27B-UD-IQ4_XS.gguf?download=true" ^
-  "Language model, High Quality - 14.3 GB, this is the long one"
+call :get "models\Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf" 11500000000 ^
+  "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf?download=true" ^
+  "Language model, part 2 of 2 - 11.5 GB"
 
 rem ---------------------------------------------------------------------------
 rem  The Python runtime, ffmpeg and the NVIDIA inference binaries.
@@ -83,7 +84,9 @@ call :getzip "runtime" "runtime\python.exe" 80000000 ^
 
 call :getffmpeg
 
-set "LLAMA_BUILD=b10852"
+rem  b13083: the first tested build that runs Qwen4 (b13077 added it).
+set "LLAMA_BUILD=b13083"
+set "LLAMA_MIN_BUILD=13077"
 set "WHISPER_BUILD=b4938"
 set "GH=https://github.com/ggml-org"
 
@@ -226,6 +229,17 @@ set "URL=%~4"
 set "DESC=%~5"
 if "%SUB%"=="" ( set "DEST=bin" ) else ( set "DEST=bin\%SUB%" )
 
+if /I "%SENTINEL%"=="llama-server.exe" if exist "%DEST%\%SENTINEL%" (
+  rem  An older llama.cpp cannot load the current model: replace it.
+  set "HAVE_BUILD=0"
+  for /f "tokens=2 delims=(," %%V in ('call "%DEST%\llama-server.exe" --version 2^>^&1 ^| findstr /c:"build "') do (
+    for /f "tokens=2" %%N in ("%%V") do set "HAVE_BUILD=%%N"
+  )
+  if !HAVE_BUILD! LSS %LLAMA_MIN_BUILD% (
+    echo   [....] Replacing llama.cpp build !HAVE_BUILD! in %DEST%
+    rmdir /S /Q "%DEST%"
+  )
+)
 if exist "%DEST%\%SENTINEL%" (
   echo   [skip] %DESC% - already present
   exit /b 0

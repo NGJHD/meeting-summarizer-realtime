@@ -103,16 +103,20 @@ _DEFAULTS = {
         "max_tokens": 600,
     },
     "summary": {
-        "model": "iq4_xs",
-        "ctx_size": 32768,
+        "model": "q4_k_xl",
+        # 65536 since Qwen4: notes + a 24000-token answer no longer fit 32k.
+        # Only 10 of its 40 blocks keep a KV cache, so the window is cheap.
+        "ctx_size": 65536,
         "target_tokens": 10000,
         "overlap_tokens": 400,
-        "max_map_output_tokens": 4500,
+        "max_map_output_tokens": 8000,
         "group_reduce_threshold": 8,
         "group_size": 5,
-        "max_group_output_tokens": 2500,
+        "max_group_output_tokens": 5000,
         "final_thinking": True,
-        "final_effort": "medium",
+        # Translated per model (hardware.effort_for): "medium" is an HTTP 500
+        # on Qwen4 and becomes "high".
+        "final_effort": "high",
         "final_budget_tokens": 4000,
     },
     "llm": {
@@ -120,6 +124,11 @@ _DEFAULTS = {
         "ctx_size": 8192,
         "gpu_layers": "auto",
         "cpu_ffn_regex": "auto",
+        # Qwen4: layers whose routed experts stay in system RAM. "auto" sizes
+        # it to the card -- beside whisper live, the whole card for the
+        # summary. A number pins both. Too low is not an error on Windows: it
+        # runs ten times slower.
+        "n_cpu_moe": "auto",
         "cache_type_k": "q8_0",
         "cache_type_v": "q8_0",
         # "auto" omits --threads and lets llama.cpp use the physical core count.
@@ -263,7 +272,16 @@ def missing_files() -> list[Path]:
 
         cfg = load_config()
         if not external_llm(cfg)[0] and not hardware.any_model_present():
-            missing.append(hardware.model_path(hardware.MODELS[-1]["key"]))
+            missing += hardware.model_files(hardware.MODELS[0]["key"])
+        # The in-app update carries no binaries: a llama.cpp too old for the
+        # model is as much a missing file as an absent one, and named here so
+        # the operator knows to re-run DOWNLOAD_MODELS.bat, which replaces it.
+        need = int(hardware.MODELS[0].get("min_build") or 0)
+        have = hardware.llama_build()
+        if (not external_llm(cfg)[0] and hardware.model_present(hardware.MODELS[0]["key"])
+                and have and have < need):
+            missing.append(Path(str(LLAMA_SERVER) + "  (build %d; %d or later is needed)"
+                                % (have, need)))
     except Exception:  # noqa: BLE001 - a broken config is reported elsewhere
         pass
     return missing

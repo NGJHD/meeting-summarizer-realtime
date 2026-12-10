@@ -30,8 +30,19 @@ MIN_TARGET_TOKENS = 1500
 # Thinking and the document share this. 12000 holds a 4000-token think and a
 # whole document (batch BUILD_NOTES 9x); an external server's think is not
 # capped by us, so there, spend spare context instead.
-REDUCE_MAX_TOKENS = 12000
-REDUCE_MAX_TOKENS_EXTERNAL = 24000
+# Thinking (capped at 4000 by --reasoning-budget) and the document share it.
+# Qwen4 writes about twice what Qwen3.8 did: in the batch app a 2h12m summary
+# used the whole 4000 of thinking and then hit the old 12000 mid-sentence
+# (its BUILD_NOTES 9az). Needs the 65536 context. This is the reservation;
+# _max_out grants the call whatever the window still has.
+REDUCE_MAX_TOKENS = 24000
+REDUCE_MAX_TOKENS_EXTERNAL = 32000
+
+# Appended to a summary that ran into the limit, so the reader is told.
+TRUNCATED_NOTE = (
+    "---\n\n*This summary reached the length limit and ends early. Nothing "
+    "is missing from the transcript.*"
+)
 
 # Share of the progress bar per phase.
 _PHASES = {"load": (0.0, 0.05), "map": (0.05, 0.80), "group": (0.80, 0.85),
@@ -118,7 +129,7 @@ def build_chunks(task: Task, server: llm.LlamaServer, lines: list[tuple[float, s
                  s: dict, meeting: history.Meeting) -> list[Chunk]:
     target = int(s.get("target_tokens", 10000))
     overlap = int(s.get("overlap_tokens", 400))
-    room = server.ctx_size - int(s.get("max_map_output_tokens", 4500)) - 2000 - PROMPT_ALLOWANCE
+    room = server.ctx_size - int(s.get("max_map_output_tokens", 8000)) - 2000 - PROMPT_ALLOWANCE
     if room < target:
         target = max(room, MIN_TARGET_TOKENS)
         overlap = min(overlap, max(target // 8, 1))
@@ -210,9 +221,9 @@ class SummaryJob:
             self.server = llm.LlamaServer(self.task, cfg, external=True)
         else:
             key = hardware.summary_key(cfg)
-            if key != "iq4_xs":
-                self.task.log("summary: High Quality model absent, using %s" % key)
-            self.progress("load", 0.2, "Loading the High Quality model (up to 2 minutes)…")
+            if key != "q4_k_xl":
+                self.task.log("summary: the Qwen4 model is absent, using %s" % key)
+            self.progress("load", 0.2, "Loading the language model (up to 2 minutes)…")
             self.server = llm.LlamaServer(self.task, cfg, hardware.summary_plan(key, cfg))
         try:
             self.server.start()
@@ -240,7 +251,7 @@ class SummaryJob:
 
     def _map(self, chunks: list[Chunk], s: dict, meeting: history.Meeting) -> list[str]:
         template = llm.load_prompt("summary_map")
-        max_out = int(s.get("max_map_output_tokens", 4500))
+        max_out = int(s.get("max_map_output_tokens", 8000))
         notes = []
         for c in chunks:
             self.task.check_cancelled()
@@ -255,6 +266,9 @@ class SummaryJob:
                 text = self.server.chat(
                     prompt, max_out, thinking=False, expect_seconds=60,
                     progress=lambda f, d=done, t=total: self.progress("map", (d + f) / t))
+                if self.server.last_finish == "length":
+                    self.task.log("summary: map notes for part %d hit the %d-token cap"
+                                  % (c.index, max_out))
             except Cancelled:
                 raise
             except JobError as exc:
@@ -271,7 +285,7 @@ class SummaryJob:
     def _group(self, notes: list[str], spans: list, s: dict, force_below: int = 0):
         threshold = force_below or int(s.get("group_reduce_threshold", 8))
         size = max(2, int(s.get("group_size", 5)))
-        max_out = int(s.get("max_group_output_tokens", 2500))
+        max_out = int(s.get("max_group_output_tokens", 5000))
         template = llm.load_prompt("summary_group")
         tier = 0
         while len(notes) > threshold:
@@ -291,6 +305,9 @@ class SummaryJob:
                 self._guard(prompt, max_out)
                 try:
                     text = self.server.chat(prompt, max_out, thinking=False, expect_seconds=90)
+                    if self.server.last_finish == "length":
+                        self.task.log("summary: group section %d hit the %d-token cap"
+                                      % (i, max_out))
                 except Cancelled:
                     raise
                 except JobError as exc:
@@ -308,9 +325,14 @@ class SummaryJob:
                         duration=_duration(float(meeting.meta.get("duration_s") or 0)))
 
     def _max_out(self, prompt_tokens: int) -> int:
-        if not self.server.external:
-            return REDUCE_MAX_TOKENS
+        """REDUCE_MAX_TOKENS is the reservation _fit_final sizes the notes
+        against; the call itself gets everything left in the window, so a
+        long summary is never cut off while there is room (batch app's
+        BUILD_NOTES 9az). Bounded on a server on a port, whose thinking we
+        cannot cap."""
         room = self.server.ctx_size - prompt_tokens - 2000
+        if not self.server.external:
+            return max(REDUCE_MAX_TOKENS, room)
         return max(REDUCE_MAX_TOKENS, min(REDUCE_MAX_TOKENS_EXTERNAL, room))
 
     def _fit_final(self, notes, spans, s, meeting):
@@ -331,9 +353,14 @@ class SummaryJob:
         self._guard(prompt, max_out, n=n)
         think = bool(s.get("final_thinking", True))
         self.task.log("summary: final %d prompt tokens, max %d, thinking %s" % (n, max_out, think))
-        return self.server.chat(prompt, max_out, thinking=think,
-                                effort=str(s.get("final_effort", "medium")), expect_seconds=240,
+        text = self.server.chat(prompt, max_out, thinking=think,
+                                effort=str(s.get("final_effort", "high")), expect_seconds=240,
                                 progress=lambda f: self.progress("final", f))
+        if self.server.last_finish == "length":
+            self.task.log("summary: WARNING the summary reached the %d-token limit "
+                          "and is cut off at the end" % max_out)
+            text = text.rstrip() + "\n\n" + TRUNCATED_NOTE
+        return text
 
 
 def _duration(seconds: float) -> str:

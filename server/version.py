@@ -13,7 +13,7 @@ import re
 
 APP_NAME = "Meeting Transcriber Live"
 APP_AUTHOR = "Darren Ng"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 GITHUB_REPO = "NGJHD/meeting-summarizer-realtime"
 REPO_URL = "https://github.com/%s" % GITHUB_REPO

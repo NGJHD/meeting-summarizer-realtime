@@ -163,8 +163,8 @@ MeetingTranscriber\
     ggml-large-v3-turbo.bin
     silero_vad.onnx                     <- for our own segmenter (§5)
     ggml-silero-v5.1.2.bin              <- whisper's own VAD, refine pass only (§6.1)
-    Qwen3.8-27B-UD-IQ3_XXS.gguf         <- default (§8)
-    Qwen3.8-27B-UD-IQ4_XS.gguf          <- optional; only where it fits beside whisper
+    Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf   <- the language model, live and summary (§8)
+    Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf   <- its per-layer n-gram table
   prompts\
     block.txt
     summary_map.txt  summary_group.txt  summary_final.txt
@@ -499,26 +499,33 @@ copy**: the transcript lives in the history. The 5-minute notes stay in the hist
 If writing the copy fails (for example, the folder has gone), keep the history copy and say
 *"Saved in the history, but not to <path>."*
 
-**How the summary is made — the full transcript, High Quality.** Not from the 5-minute
-notes: those are terse, lossy and from the 3-bit model.
+**How the summary is made — the full transcript.** Not from the 5-minute notes: those are
+terse and lossy.
 
-- Once whisper is unloaded, the whole card is free, so the summary runs on **High Quality
-  (`UD-IQ4_XS`) at `ctx_size` 32768 with MTP**. On a 16 GB card it fits whole (measured in
-  the batch app). If IQ4_XS is absent, use IQ3_XXS and say so in the log. With Port, use
-  the external server and load nothing.
+- Once whisper is unloaded, the whole card is free, so the summary relaunches the same
+  Qwen4 model **at `ctx_size` 65536 with MTP**, with more of its experts on the card (24
+  in RAM on a 16 GB card, against 25 live). If only a legacy Qwen3.8 file is present, it
+  is used and the log says so. With Port, use the external server and load nothing.
 - **The batch app's tested path, restored rather than reinvented.** Its `chunker.py`
   (`/tokenize`-based, ~10k-token chunks on line boundaries, 400-token overlap) and
   `reduce.py` (map → group reduce when chunks exceed 8 → final reduce, recursive), with
   their context guards — taken from `NGJHD/Meeting-Summarizer` at commit `1559ecf`,
   stripped of speakers, minutes mode and calibration, and folded into `summary.py`.
-- **Map notes get up to 4,500 tokens, which in practice means no cut-off.** At the batch
+- **Map notes get up to 8,000 tokens** (Qwen4 writes about twice Qwen3.8's notes; the
+  batch app saw 4,200-6,000+ on 10k-token chunks of a long meeting). Before that, **they
+  got 4,500, which in practice meant no cut-off on Qwen3.8.** At the batch
   app's original 1,500 every map call hit the cap and stopped mid-notes, losing its last
   headings — Outcomes and Loose Ends, the decisions first. At 2,500 the longest notes still
   stopped early. At 4,500 every note tested finished on its own (585–3,937 tokens), with no
   added repetition or hedging (`BUILD_NOTES.md` §6). The batch app uses 4,500 too.
 - **Sampling as in the batch app:** map and group-reduce run with thinking off. The final
-  reduce runs with thinking on, `reasoning_effort` medium, `--reasoning-budget 4000`,
-  `max_tokens` 12000, and the thinking-off retry on an empty `length` finish.
+  reduce runs with thinking on, `reasoning_effort` high (medium is an HTTP 500 on Qwen4;
+  `hardware.effort_for` translates per model), `--reasoning-budget 4000`, and the
+  thinking-off retry on an empty `length` finish. **`max_tokens` is everything left in the
+  window** (`ctx - prompt - 2000`), with 24,000 as the reservation the notes are fitted
+  against: Qwen4's documents outgrew the old 12,000. A summary that still reaches the end
+  is marked as ending early, and the log says so; a block note that reaches
+  `notes.max_tokens` is logged.
 - **Prompts:** `prompts/summary_map.txt`, `summary_group.txt` and `summary_final.txt`,
   adapted from the batch app's with all speaker-label rules removed. The map notes keep
   **Themes**, **Outcomes** and **Loose Ends** only.
@@ -546,7 +553,7 @@ Base everything on the transcript, flag ambiguity, and never invent a decision. 
 machine-translation caveat from §9 applies.
 
 **Progress.** A full-width panel replaces the Start/Stop controls. It shows:
-*"Finishing the transcript…"* (live meeting only) → *"Loading the High Quality model (up
+*"Finishing the transcript…"* (live meeting only) → *"Loading the language model (up
 to 2 minutes)…"* (or *"Connecting to the language model…"* with Port) → *"Reading the
 meeting: part i of N"* → *"Consolidating: part i of N"* (long meetings) → *"Writing the
 summary…"*. Use the batch app's asymptotic per-call progress (`1 − e^(−elapsed/expected)`),
@@ -566,42 +573,44 @@ The llama-server launch, health polling, `/props` context read, streaming chat, 
 `strip_thinking` and the external-server (Port) path are all in `server/llm.py` and carry
 over largely unchanged. What changes is sizing.
 
-**Default model: Low Quality, `Qwen3.8-27B-UD-IQ3_XXS`, thinking off, `ctx_size` 8192.**
+**One model, live and for the summary: Qwen4-35B-A3B UD-Q4_K_XL** (operator's choice,
+2026-12-10, replacing Qwen3.8-27B; `BUILD_NOTES.md` §9). Live it runs thinking off at
+`ctx_size` 8192; the summary relaunches it at 65536.
 
-- **Why 8192:** a block is ~5 min × ~200 tokens/min ≈ 1,000 tokens, plus the previous
-  block's notes, the prompt and 600 output tokens. That is about 2,500 tokens. 32k (the
-  batch default) is pure KV-cache waste, and VRAM is the scarce thing here.
-- **Why Low Quality:** measured in the batch app, IQ3_XXS sat at 11.69 GiB resident with
-  everything on a 16 GB card at 32k context. At 8k it is less. That leaves room for
-  whisper turbo, which needs about 2 GiB including CUDA context and buffers — **measure
-  this; do not trust the estimate**. High Quality (IQ4_XS, 13.27 GiB of weights) does not
-  fit beside whisper on a 16 GB card without offloading FFN blocks to the CPU, which
-  costs about 2.4× in generation speed.
-- **Known trade-off:** below 4 bits, models start mangling proper nouns and digits. For
-  glanceable notes over a transcript that is already partly a translation, that is
-  accepted. The full summary (§7.1) does need 4-bit, and gets it: whisper is unloaded by
-  then, so IQ4_XS has the whole card.
+- **Why 8192 live:** a block is ~5 min × ~200 tokens/min ≈ 1,000 tokens, plus the
+  previous block's notes, the prompt and 600 output tokens. That is about 2,500 tokens.
+- **Why one model now.** Qwen4 is a mixture-of-experts model (35B parameters, ~3B active).
+  Only the routed experts move between card and RAM (`--n-cpu-moe N` keeps the first N of
+  41 layers' experts in RAM); attention, the shared expert, the router and the MTP head
+  always sit on the card. So the same 4-bit file fits beside whisper by keeping more
+  experts in RAM -- the old split, a 3-bit model live because the 4-bit one did not fit
+  beside whisper, is gone, and with it the sub-4-bit trade-off on names and digits.
+- **Two files.** llama.cpp is given the first shard and opens the second, a 10.7 GiB
+  per-layer n-gram table, itself; `-ot per_layer_token_embd=CPU` keeps it off the card.
+  Needs llama.cpp b13077 or later (b13083 ships).
 
-**`hardware.py` budgets for whisper.** The live budget, in GiB on both sides, from
-measurements (`BUILD_NOTES.md` §2):
+**`hardware.py` budgets for whisper.** The fixed part of the model on the card grows with
+context (`moe_fixed_mib`: 3430 MiB + 0.0266 MiB per token), and each layer of experts on
+the card costs ~550 MiB (the batch app's measurements). Live, the room for experts is the
+card less:
 
 | | GiB |
 |---|---|
 | `WHISPER_RESERVE_GIB` — turbo resident with its CUDA context | 1.9 |
-| `LIVE_OVERHEAD_GIB` — KV cache at 8k (q8_0) + compute buffers | 0.8 |
-| `MTP_GIB` — the draft context | 0.7 |
 | `DESKTOP_GIB` — what Windows already holds on the card | 0.5 |
 | `HEADROOM_GIB` — §16 test 8's floor | 0.5 |
+| the fixed part at 8k | ~3.6 |
+| one extra layer, as margin | 0.55 |
 
-`choose_live_key` picks High Quality only if it fits *whole* beside whisper with all of
-the above; on a 16 GB card that is Low Quality, on a 24 GB card it would be High.
-`live_plan` offloads FFN blocks only if a model chosen by hand does not fit. The summary
-uses `summary_plan`: whisper is gone by then, so it gets the batch app's whole-card
-arithmetic (1.5 GiB overhead at 32k). `llm.model` set explicitly still wins.
+which on a 16 GB card is 25 layers' experts in RAM. The summary (`summary_plan`, whisper
+gone) uses the batch app's whole-card arithmetic at 64k: 24 in RAM. **Over-placing does not
+fail on Windows** -- the driver pages device memory into system RAM and the model runs ten
+times slower with no error -- which is why the margin errs low. `llm.n_cpu_moe` set to a
+number pins both. The Qwen3.8 files are legacy: still run, with the old dense placement,
+while present.
 
-**MTP.** `--spec-type draft-mtp` (the model's own multi-token-prediction layer) costs about
-700 MiB and was worth about 50% generation speed in the batch app. It is enabled only if it
-still fits with whisper resident — it does, on a 16 GB card with Low Quality.
+**MTP** (`--spec-type draft-mtp`, two drafted tokens, q8_0 draft cache) stays on live and
+for the summary, experts in RAM or not.
 
 **No prompt cache in RAM.** Our llama-server runs with `--cache-ram 0`. This build caches
 past prompts in system RAM, 8 GiB by default, and none of ours repeat: over a 3h43m
@@ -618,10 +627,10 @@ server is not ours: never started or killed by us, and its VRAM is not ours to b
 to load or `nvidia-smi` shows less free memory than `WHISPER_RESERVE_GIB`, say *"Not enough
 video memory for transcription alongside the model on port N."* Never let the app hang.
 
-**Measured (`BUILD_NOTES.md` §2):** on a single 16 GB card, IQ3_XXS + MTP + whisper peaks
-at 13.9 GiB. Worst-case utterance latency while a block generates is 1.8 s, and a block
-takes 5–8 s. IQ4_XS also squeezes in beside whisper, but with only 0.33 GiB to spare and
-no room for MTP, so it is not offered on one 16 GB card.
+**Measured (`BUILD_NOTES.md` §9), Qwen4 beside whisper on a single 16 GB card:** VRAM
+peak 14.9 GB of 16.3. A block note takes 10-13 s (Qwen3.8: 5-8 s). Utterance latency
+median 1.0 s; worst case while a block generates 1.24 s (Qwen3.8: 1.8 s), the same from a
+replayed file and from a real microphone.
 
 **One card, even when there are several.** The target is a single 16 GB card. Where a
 machine has more than one NVIDIA GPU, **both** servers run on the one with the most VRAM,
@@ -717,10 +726,10 @@ it must be readable from a chair away and must not flicker.
 
 1. **Microphone** dropdown — dshow devices, re-listed each time it is opened. Remembered in
    `capture.device`.
-2. **Model** dropdown — Low Quality / High Quality / Port, as in the batch app. Defaults to
-   detection (§8), except that Port is remembered. A model that is not downloaded is marked
-   and disabled; one that would not fit beside whisper is marked *(slower here)*. Port
-   reveals a port box.
+2. **Model** dropdown — the built-in Qwen4 model / Port, as in the batch app. Defaults to
+   detection (§8), except that Port is remembered. A legacy Qwen3.8 file still on disk is
+   listed as *(older)*; one that would not fit beside whisper is marked *(slower here)*.
+   Port reveals a port box.
 3. **Start / Stop** button — one button, two states. Disabled while models load.
 4. **Status** — *Loading models…* / *Listening* / *Microphone disconnected* / *Stopped* /
    an error sentence, plus elapsed session time.
@@ -888,16 +897,16 @@ All tunables live in `config.json`. **There is no settings screen.** The UI writ
     "max_tokens": 600
   },
   "summary": {
-    "model": "iq4_xs",
-    "ctx_size": 32768,
+    "model": "q4_k_xl",
+    "ctx_size": 65536,
     "target_tokens": 10000,
     "overlap_tokens": 400,
-    "max_map_output_tokens": 4500,
+    "max_map_output_tokens": 8000,
     "group_reduce_threshold": 8,
     "group_size": 5,
-    "max_group_output_tokens": 2500,
+    "max_group_output_tokens": 5000,
     "final_thinking": true,
-    "final_effort": "medium",
+    "final_effort": "high",
     "final_budget_tokens": 4000
   },
   "llm": {
@@ -1036,9 +1045,8 @@ What this spec originally asked to be reported back, and where each answer lives
 | Question | Answer | Where |
 |---|---|---|
 | Flags that differed in the shipped binaries | none needed changing; `whisper-server.exe` had to be fetched | `BUILD_NOTES.md` §1 |
-| Peak VRAM, both servers resident | 13.9-14.4 GiB of 15.9 on a 16 GB card | §2, §5, §6 |
+| Peak VRAM, both servers resident | Qwen4: 14.9 GB of 16.3 (Qwen3.8 IQ3_XXS: 13.9-14.4 GiB) | §9 (§2, §5, §6) |
 | `WHISPER_RESERVE_GIB` | 1.9 | §2 |
-| Utterance latency | median 1.03-1.1 s; worst 1.8 s while a block generates | §2, §6 |
-| Block call time | 5-10 s, 26-47 tok/s; MTP on | §2, §5 |
-| IQ4_XS beside whisper at 8k | fits with only 0.33 GiB spare and no MTP — not offered | §2 |
+| Utterance latency | Qwen4: median 1.0 s, worst 1.24 s while a block generates (Qwen3.8: 1.8 s) | §9 (§2, §6) |
+| Block call time | Qwen4: 10-13 s (Qwen3.8: 5-10 s); MTP on | §9 (§2, §5) |
 | Memory over three hours | flat, once llama-server's prompt cache was turned off | §6 |

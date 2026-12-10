@@ -5,9 +5,9 @@ library, and it exposes the connection object, which is what lets Stop abort a
 request already in flight instead of waiting it out.
 
 One class serves both uses. The live meeting launches it from
-hardware.live_plan (Low Quality beside whisper, ctx 8192, thinking off); the
-full summary from hardware.summary_plan (High Quality, the whole card, ctx
-32768). With the Port option it attaches to somebody else's server instead and
+hardware.live_plan (beside whisper, ctx 8192, thinking off); the full summary
+from hardware.summary_plan (the whole card, ctx 65536). Both run the same
+Qwen4 file, placed differently. With the Port option it attaches to somebody else's server instead and
 launches nothing.
 """
 
@@ -34,7 +34,7 @@ LLM_FAILED = "The language model could not be started."
 LLM_CALL_FAILED = "The language model stopped responding."
 EXTERNAL_FAILED = (
     "Nothing answered on the port you chose. Start the language model server "
-    "first, or pick High Quality or Low Quality instead."
+    "first, or pick the built-in model instead."
 )
 
 EXTERNAL = "external"
@@ -43,8 +43,10 @@ _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _OPEN_THINK_RE = re.compile(r"^.*?</think>", re.DOTALL)
 
 # The chat template raises a Jinja exception -- surfacing as HTTP 500 -- for
-# any effort outside this set (batch BUILD_NOTES section 5).
-VALID_EFFORT = {"xhigh", "medium", "low", "none"}
+# any effort outside its set, and the sets differ by model (Qwen4: xhigh /
+# high / low / off; Qwen3.8: xhigh / medium / low / none). Translated per model
+# in hardware.effort_for; this is the union, for validating config.json.
+VALID_EFFORT = {"xhigh", "high", "medium", "low", "off", "none"}
 
 # How long to wait for a server we did not start: it is either up or it is not.
 ATTACH_TIMEOUT_S = 10.0
@@ -118,6 +120,10 @@ class LlamaServer:
         self._conn_lock = threading.Lock()
         self._log_handle = None
         self.key = EXTERNAL if external else self.plan.get("key", "")
+        self._remote_name = ""
+        # How the last chat() ended; "length" means it ran into max_tokens and
+        # the text it returned is cut off. Callers say so.
+        self.last_finish = ""
 
     # -- lifecycle -------------------------------------------------------
 
@@ -131,7 +137,8 @@ class LlamaServer:
             "--cache-type-k", str(self.llm.get("cache_type_k", "q8_0")),
             "--cache-type-v", str(self.llm.get("cache_type_v", "q8_0")),
             "--jinja",
-            "--batch-size", "512", "--ubatch-size", "512",
+            "--batch-size", str(max(2048, int(p.get("ubatch") or 512))) if p.get("moe") else "512",
+            "--ubatch-size", str(int(p.get("ubatch") or 512)),
             "--parallel", "1",
             "--host", "127.0.0.1", "--port", str(self.port),
             "--no-webui",
@@ -147,11 +154,21 @@ class LlamaServer:
         if p.get("layers"):
             cmd += ["--n-gpu-layers", str(p["layers"])]
         if p.get("regex"):
-            # Keep attention on the GPU, push the upper blocks' FFN tensors to
-            # system RAM: 2.4x faster than whole-layer fitting at equal VRAM.
+            # Dense (legacy): keep attention on the GPU, push the upper blocks'
+            # FFN tensors to system RAM. Qwen4: keep the n-gram table off it.
             cmd += ["--override-tensor", p["regex"]]
+        if p.get("n_cpu_moe"):
+            # Qwen4: the routed experts of the first N layers stay in RAM.
+            cmd += ["--n-cpu-moe", str(int(p["n_cpu_moe"]))]
+        if p.get("layers") or p.get("regex") or p.get("n_cpu_moe"):
+            # Placed by us. b13083's own fitter refuses to run beside -ngl / -ot.
+            cmd += ["--fit", "off"]
         if p.get("spec"):
             cmd += ["--spec-type", p["spec"]]
+            if p.get("moe"):
+                cmd += ["--spec-draft-n-max", "2",
+                        "--cache-type-k-draft", str(self.llm.get("cache_type_k", "q8_0")),
+                        "--cache-type-v-draft", str(self.llm.get("cache_type_v", "q8_0"))]
         if int(p.get("budget") or 0) > 0:
             cmd += ["--reasoning-budget", str(int(p["budget"]))]
             cmd += ["--reasoning-budget-message", BUDGET_MESSAGE]
@@ -165,8 +182,10 @@ class LlamaServer:
         if not model.exists():
             raise JobError(LLM_FAILED, "model file missing: %s" % model.name)
         p = self.plan
-        placement = ("%d FFN blocks to system RAM" % (p["regex"].count("|") + 1)
-                     if p.get("regex") else "fully on the GPU")
+        placement = ("experts of %d of 41 layers in system RAM" % int(p["n_cpu_moe"])
+                     if p.get("n_cpu_moe")
+                     else "%d FFN blocks to system RAM" % (p["regex"].count("|") + 1)
+                     if p.get("regex") and "ffn" in p["regex"] else "fully on the GPU")
         self.task.log("llm: %s, ctx %d, %s%s" % (model.name, p["ctx_size"], placement,
                                                  ", MTP" if p.get("spec") else ""))
         # stdout to a file, never a pipe: a full pipe blocks the server. The log
@@ -205,6 +224,7 @@ class LlamaServer:
                 props = self._props()
                 self._remote_ctx = _ctx_from_props(props)
                 name = str(props.get("model_path") or props.get("model_alias") or "")
+                self._remote_name = name
                 self.task.log("llm: using the server on port %d (%s, %s context)"
                               % (self.port, Path(name).name or "model unknown",
                                  self._remote_ctx or "unknown"))
@@ -371,7 +391,15 @@ class LlamaServer:
                 pass
         return "".join(content), tokens, finish
 
-    def chat(self, prompt: str, max_tokens: int, thinking: bool, effort: str = "medium",
+    def effort(self, requested: str):
+        """The reasoning effort the running model accepts nearest `requested`;
+        none at all for a server on a port serving something we cannot name."""
+        from . import hardware
+
+        key = hardware.family_key(self._remote_name) if self.external else self.key
+        return hardware.effort_for(key, requested)
+
+    def chat(self, prompt: str, max_tokens: int, thinking: bool, effort: str = "high",
              progress=None, expect_seconds: float = 0.0, attempts: int = 3) -> str:
         """One chat completion, retried with backoff.
 
@@ -382,8 +410,10 @@ class LlamaServer:
         if thinking:
             sampling = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0,
                         "presence_penalty": 0.0, "repeat_penalty": 1.0}
-            kwargs = {"enable_thinking": True,
-                      "reasoning_effort": effort if effort in VALID_EFFORT else "medium"}
+            kwargs = {"enable_thinking": True}
+            sent = self.effort(effort)
+            if sent:
+                kwargs["reasoning_effort"] = sent
         else:
             sampling = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0,
                         "presence_penalty": 1.5, "repeat_penalty": 1.0}
@@ -412,7 +442,11 @@ class LlamaServer:
                 self.task.log("llm: %d tokens in %.1fs (%.1f tok/s), %d incl. thinking"
                               % (tokens, elapsed, tokens / max(elapsed, 1e-6), seen[0]))
                 text = strip_thinking(text)
+                self.last_finish = finish or ""
                 if text:
+                    if finish == "length":
+                        self.task.log("llm: WARNING output reached max_tokens=%d and "
+                                      "was cut off" % int(max_tokens))
                     return text
                 last = "empty completion (finish_reason=%s)" % (finish or "unknown")
                 if finish == "length" and payload["chat_template_kwargs"].get("enable_thinking"):
