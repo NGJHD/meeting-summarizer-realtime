@@ -1,5 +1,7 @@
 # Meeting Transcriber Live
 
+![Meeting Transcriber Live with a past meeting open](docs/screenshot.jpg)
+
 A fully offline Windows app for in-room meetings. It listens to a microphone, shows a live
 English transcript a second or two behind the speaker, and writes a short plain-English note
 about every 5 minutes of the meeting. When the meeting ends, one button writes a full summary
@@ -13,7 +15,9 @@ of it, topic by topic.
   `output\` folder and listed in the sidebar. Audio is never saved.
 - **Real clock times** on every line and note.
 
-## Requirements
+## Usage
+
+### Requirements
 
 - Windows 11
 - An NVIDIA graphics card with 16 GB of video memory (one card is used, even if there are
@@ -22,7 +26,7 @@ of it, topic by topic.
 - A microphone in the room
 - About 40 GB of disk space
 
-## Installing
+### Installing
 
 1. Download **`Meeting-Transcriber-Live-vX.Y.Z-full.zip`** from the latest release and
    unzip it.
@@ -33,7 +37,7 @@ of it, topic by topic.
 After that the folder is self-contained: copy it anywhere, to any drive, and it works
 without a network connection.
 
-## Using it
+### Using it
 
 1. Double-click **`run.bat`**. Keep its black window open; closing it stops the app. The
    browser opens by itself.
@@ -56,12 +60,16 @@ without a network connection.
 
 Right-click a meeting in the sidebar to rename or delete it.
 
-## Settings
+### Settings
 
 There is no settings screen. Everything tunable is in **`config.json`**, which can be edited
 in Notepad — see `CLAUDE.md` §14 for what each value does.
 
-## For developers
+## For Developers
+
+**Stack:** a Python (FastAPI/uvicorn) server in `server/` and a plain HTML/JS front end in `web/`. whisper.cpp does the speech recognition and llama.cpp writes the notes and summary. Prompts are in `prompts/` and release tooling is in `tools/`. To run from source, use the `runtime\`, `bin\` and `models\` folders from a full release zip.
+
+### Docs
 
 | File | What is in it |
 |---|---|
@@ -74,6 +82,6 @@ in Notepad — see `CLAUDE.md` §14 for what each value does.
 This app started from [Meeting-Summarizer](https://github.com/NGJHD/Meeting-Summarizer), the
 batch version that turns a recording into minutes.
 
-## License
+### License
 
 MIT — see `LICENSE`. Third-party components are listed in `THIRD_PARTY_NOTICES.md`.
